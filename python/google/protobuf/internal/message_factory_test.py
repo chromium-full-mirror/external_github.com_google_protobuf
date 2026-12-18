@@ -10,7 +10,9 @@
 __author__ = 'matthewtoia@google.com (Matt Toia)'
 
 import gc
+import sys
 import unittest
+import weakref
 
 from google.protobuf import descriptor
 from google.protobuf import descriptor_database
@@ -427,6 +429,32 @@ class MessageFactoryTest(unittest.TestCase):
     msg = factory_test2_pb2.Factory2Message()
     with self.assertRaises(UnicodeEncodeError):
       msg.double_with_default = InvalidName()
+
+  def testNestedEnumLookupDoesNotLeakPool(self):
+    pool = descriptor_pool.DescriptorPool()
+    f = descriptor_pb2.FileDescriptorProto(name='nested_enum_leak.proto')
+    msg_proto = f.message_type.add(name='M')
+    enum_proto = msg_proto.enum_type.add(name='NestedEnum')
+    enum_proto.value.add(name='ZERO', number=0)
+    pool.Add(f)
+
+    cls = message_factory.GetMessageClass(pool.FindMessageTypeByName('M'))
+    self.assertEqual(cls.NestedEnum.ZERO, 0)
+
+    try:
+      pool_ref = weakref.ref(pool)
+    except TypeError:
+      if not hasattr(sys, 'gettotalrefcount'):
+        self.skipTest('DescriptorPool does not support weakrefs in this build')
+      pool_ref = None
+    cls_ref = weakref.ref(cls)
+
+    del cls
+    del pool
+    gc.collect()
+    self.assertIsNone(cls_ref())
+    if pool_ref is not None:
+      self.assertIsNone(pool_ref())
 
 
 if __name__ == '__main__':
